@@ -193,6 +193,7 @@ Caddy is the normal application ingress. It uses the Tailscale-enabled Caddy ima
 | `marker.homelab.internal` | Marker ebook converter | LAN/Tailnet source-range restricted |
 | `opencode.homelab.internal` | OpenCode web server | LAN/Tailnet source-range restricted |
 | `rssbox.homelab.internal` | rss-box application | LAN/Tailnet source-range restricted |
+| `langfuse.homelab.internal` | Langfuse web application | Private UI; OpenRouter uses separate public HTTPS ingress to the optional authenticated relay |
 | `subnotes.homelab.internal` | Subnotes frontend | LAN/Tailnet through Caddy |
 | `subnotes-api.homelab.internal` | Subnotes backend | LAN/Tailnet through Caddy |
 | `subnotes-pb.homelab.internal` | Subnotes PocketBase | LAN/Tailnet through Caddy |
@@ -239,6 +240,8 @@ Two stale routes (`ollama`, `optimusprime`, plus a `plane` route) remain in the 
 | `rss-box-postgres` | rss-box database | Docker-internal only |
 | `rss-box-redis` | rss-box cache/queue | Docker-internal only |
 | `rss-box` | RSS reader, parsing, and summarization service | Restricted Caddy route |
+| `langfuse-web`, `langfuse-worker` | LLM trace ingestion, observability, and evaluation UI/workers | Private Caddy route; data stores are internal |
+| `langfuse-postgres`, `langfuse-clickhouse`, `langfuse-redis`, `langfuse-minio` | Langfuse persistence, analytics, queue, and blob storage | Internal Docker network only |
 | `subnotes-pocketbase` | Subnotes data backend | Caddy route |
 | `subnotes-backend` | Subnotes API/transcript processing; writes into the Obsidian vault | Caddy route |
 | `subnotes-frontend` | Subnotes web UI | Caddy route |
@@ -326,6 +329,20 @@ Airflow 3 (LocalExecutor: postgres + init + apiserver + scheduler + dag-processo
 
 n8n handles event-driven automation (its Postgres holds live state). Since the community edition has no git Source Control, a host timer exports every workflow to JSON and commits+pushes changes every 30 minutes — git history mirrors what’s live. Webhooks enter through `n8n-webhook.homelab.internal`, which only proxies webhook paths; the editor stays behind the LAN/Tailnet restriction.
 
+### Langfuse traces and evaluations
+
+Langfuse v3 is running again with a private UI, worker, Postgres, ClickHouse, Redis, and object storage. The [relay project](https://github.com/sgoley/unofficial-ts-aperture-langfuse-relay) supports `RELAY_MODE=aperture`, `openrouter`, or `both`:
+
+```text
+OpenRouter Broadcast → public HTTPS ingress → authenticated relay → private Langfuse
+Aperture hooks       → private tailnet relay                    → private Langfuse
+LAN / Tailscale users → private Caddy route                      → Langfuse UI
+```
+
+OpenRouter mode preserves native OTLP JSON/protobuf payloads and exposes only authenticated ingestion plus a project credential check. It uses relay credentials independent of the actual Langfuse project keys. The UI and read/admin APIs remain private. An embedded Tailscale node can also reach a private upstream when `LANGFUSE_USE_TSNET=true`; OpenRouter still needs public HTTPS ingress to the relay.
+
+The optional relay overlay binds to localhost:4319 and has not been deployed or published through public ingress yet. Langfuse evaluators and rules are configured separately after observations arrive. The [setup guide](https://github.com/sgoley/homelab-stacks-public/blob/main/docs/langfuse-openrouter.md) covers credentials, both deployment layouts, OpenRouter workspace settings, privacy, and evaluations.
+
 ## 10) The Obsidian context engine
 
 A pipeline turns incoming media into a searchable personal knowledge base:
@@ -379,7 +396,7 @@ Several pieces of the platform are systemd units rather than containers:
 ## 14) Current-state notes
 
 - The host was rebuilt from Ubuntu Server to **Omarchy** (Arch, Hyprland); it is now both the server and a daily-driver desktop.
-- The **Langfuse observability stack and the Aperture→Langfuse relay have been removed** — the earlier observability pipeline documented here no longer runs (the relay source remains as a dormant submodule).
+- The **Langfuse observability stack is running again** behind private Caddy at `langfuse.homelab.internal`. The relay project now supports Aperture hooks, OpenRouter's native Langfuse/OTLP requests, or both. Its optional Compose overlay provides an authenticated relay on localhost:4319; public HTTPS ingress to that relay still needs to be configured. OpenRouter can then deliver traces while the Langfuse UI stays private. Langfuse evaluates observations separately with evaluators and rules. See [the OpenRouter setup runbook](https://github.com/sgoley/homelab-stacks-public/blob/main/docs/langfuse-openrouter.md).
 - **Plane was retired** (issue tracking moved to It’s a Plan); `ollama`, `optimusprime`, `uno-mas`, `immich`, and `odysseus` are likewise removed or dormant.
 - The A1 — not the router — is now the Tailscale subnet router for the LAN.
 - A few stale Caddy routes and env keys remain as harmless leftovers from removed services.
